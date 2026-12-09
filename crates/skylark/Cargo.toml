@@ -1,0 +1,43 @@
+[package]
+name    = "skylark"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "skylark"
+path = "src/main.rs"
+
+[dependencies]
+skylark-core.workspace = true
+anyhow.workspace    = true
+clap.workspace      = true
+search = { path = "../search" }
+grep = { path = "../grep" }
+show = { path = "../show" }
+context = { path = "../context" }
+outline = { path = "../outline" }
+changed = { path = "../changed" }
+history = { path = "../history" }
+changed_symbols = { package = "changed-symbols", path = "../changed-symbols" }
+complexity = { path = "../complexity" }
+entropy = { path = "../entropy" }
+coupling = { path = "../coupling" }
+hotspots = { path = "../hotspots" }
+callgraph = { path = "../callgraph" }
+blast_radius = { package = "blast-radius", path = "../blast-radius" }
+lint = { path = "../lint" }
+secrets = { path = "../secrets" }
+doctor = { path = "../doctor" }
+clones  = { path = "../clones" }
+imports   = { path = "../imports" }
+resonance = { path = "../resonance" }
+half_life = { package = "half-life", path = "../half-life" }
+rank      = { path = "../rank" }
+trophic   = { path = "../trophic" }
+ownership = { path = "../ownership" }
+pkg_graph = { package = "pkg-graph", path = "../pkg-graph" }
+churn     = { path = "../churn" }
+diff      = { path = "../diff" }
+deadcode  = { path = "../deadcode" }
+coverage  = { path = "../coverage" }

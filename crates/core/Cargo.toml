@@ -1,0 +1,18 @@
+[package]
+name    = "skylark-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace      = true
+serde_json.workspace = true
+thiserror.workspace            = true
+regex.workspace                = true
+tree-sitter.workspace          = true
+tree-sitter-bash.workspace     = true
+tree-sitter-go.workspace       = true
+tree-sitter-javascript.workspace = true
+tree-sitter-python.workspace   = true
+tree-sitter-rust.workspace     = true
+tree-sitter-typescript.workspace = true

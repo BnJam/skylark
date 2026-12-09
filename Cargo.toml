@@ -1,0 +1,59 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/skylark",
+    "crates/search",
+    "crates/grep",
+    "crates/show",
+    "crates/context",
+    "crates/outline",
+    "crates/changed",
+    "crates/history",
+    "crates/changed-symbols",
+    "crates/complexity",
+    "crates/entropy",
+    "crates/coupling",
+    "crates/hotspots",
+    "crates/callgraph",
+    "crates/blast-radius",
+    "crates/lint",
+    "crates/secrets",
+    "crates/clones",
+    "crates/imports",
+    "crates/resonance",
+    "crates/half-life",
+    "crates/rank",
+    "crates/trophic",
+    "crates/ownership",
+    "crates/pkg-graph",
+    "crates/churn",
+    "crates/diff",
+    "crates/deadcode",
+    "crates/coverage",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+skylark-core  = { path = "crates/core" }
+callgraph  = { path = "crates/callgraph" }
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap       = { version = "4", features = ["derive"] }
+anyhow     = "1"
+flate2     = "1"
+regex      = "1"
+thiserror    = "1"
+fuzzy-matcher = "0.3"
+base64     = "0.21"
+tree-sitter            = "0.21"
+tree-sitter-bash       = "0.21"
+tree-sitter-go         = "0.21"
+tree-sitter-javascript = "0.21"
+tree-sitter-python     = "0.21"
+tree-sitter-rust       = "0.21"
+tree-sitter-typescript = "0.21"

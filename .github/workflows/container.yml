@@ -1,0 +1,21 @@
+name: Container
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  smoke:
+    name: Container smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build --tag skylark:ci .
+
+      - name: Run search and Git checks as non-root
+        run: |
+          docker run --rm --user skylark --volume "$GITHUB_WORKSPACE:/workspace:ro" --workdir /workspace skylark:ci search README --limit 1
+          docker run --rm --user skylark --volume "$GITHUB_WORKSPACE:/workspace:ro" --workdir /workspace skylark:ci history --limit 1

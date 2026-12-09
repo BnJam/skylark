@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Development launcher for a source checkout. Installed users should invoke
+# the compiled binary directly from their PATH.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ -n "${SKYLARK_BIN:-}" ]]; then
+    exec "$SKYLARK_BIN" "$@"
+fi
+
+for candidate in \
+    "$SCRIPT_DIR/target/release/skylark" \
+    "$SCRIPT_DIR/target/debug/skylark"; do
+    if [[ -x "$candidate" ]]; then
+        exec "$candidate" "$@"
+    fi
+done
+
+echo "Building Skylark (debug)…" >&2
+cargo build --locked -p skylark --manifest-path "$SCRIPT_DIR/Cargo.toml"
+exec "$SCRIPT_DIR/target/debug/skylark" "$@"
