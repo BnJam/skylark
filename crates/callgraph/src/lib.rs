@@ -89,24 +89,28 @@ type FanIn = HashMap<String, usize>;
 impl Patterns {
     fn new() -> Self {
         Self {
-            rust: Regex::new(r"^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)")
+            rust: Regex::new(
+                r#"^(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*fn\s+(\w+)"#,
+            )
                 .expect("static rust function-name regex literal"),
-            go: Regex::new(r"^func\s+(?:\([^)]*\)\s+)?(\w+)\s*\(")
+            go: Regex::new(r"^func\s+(?:\([^)]*\)\s+)?(\w+)\s*[\[(]")
                 .expect("static go function-name regex literal"),
             python: Regex::new(r"^(?:async\s+)?def\s+(\w+)\s*\(")
                 .expect("static python function-name regex literal"),
             bash: Regex::new(r"^(?:function\s+(\w+)\s*[({]|(\w+)\s*\(\s*\)\s*\{)")
                 .expect("static bash function-name regex literal"),
-            js_fn: Regex::new(r"^(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*\(")
+            js_fn: Regex::new(
+                r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)\s*(?:<[^(]*>)?\s*\(",
+            )
                 .expect("static js function-name regex literal"),
             js_arr: Regex::new(r"^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s+)?\(?")
                 .expect("static js arrow-assignment regex literal"),
             js_method: Regex::new(
-                r"^(?:export\s+)?(?:public\s+|private\s+|protected\s+|static\s+|async\s+|get\s+|set\s+|readonly\s+)*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::\s*[^(){;=]*)?\{",
+                r"^(?:export\s+)?(?:public\s+|private\s+|protected\s+|static\s+|async\s+|get\s+|set\s+|readonly\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^(]*>)?\s*\([^)]*\)\s*(?::\s*[^(){;=]*)?\{",
             )
             .expect("static js method regex literal"),
             js_method_open: Regex::new(
-                r"^(?:export\s+)?(?:public\s+|private\s+|protected\s+|static\s+|async\s+|get\s+|set\s+|readonly\s+)*([A-Za-z_$][\w$]*)\s*\($",
+                r"^(?:export\s+)?(?:public\s+|private\s+|protected\s+|static\s+|async\s+|get\s+|set\s+|readonly\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^(]*>)?\s*\($",
             )
             .expect("static js open-paren method regex literal"),
             js_method_arrow: Regex::new(
@@ -183,6 +187,12 @@ impl Patterns {
     }
 }
 
+/// Functions defined in `content`, detected by per-language signature regexes.
+pub fn file_functions(content: &str, path: &str, lang: &Lang) -> Vec<FuncInfo> {
+    static PATS: std::sync::OnceLock<Patterns> = std::sync::OnceLock::new();
+    extract_functions(content, path, lang, PATS.get_or_init(Patterns::new))
+}
+
 fn extract_functions(content: &str, path: &str, lang: &Lang, pats: &Patterns) -> Vec<FuncInfo> {
     let lines: Vec<&str> = content.lines().collect();
     let mut funcs = Vec::new();
@@ -228,6 +238,92 @@ fn find_calls(body: &str, known: &HashSet<String>) -> HashSet<String> {
         }
     }
     calls
+}
+
+/// Names in `known` that appear as bare identifiers (not followed by `(`, e.g.
+/// `Value: newFailer`) outside comments and outside the `defs` lines.
+pub fn find_value_refs(
+    defs: &[FuncInfo],
+    content_cache: &HashMap<String, String>,
+    known: &HashSet<String>,
+) -> HashSet<String> {
+    let defs: HashSet<(&str, usize, &str)> = defs
+        .iter()
+        .map(|f| (f.file.as_str(), f.start_line, f.name.as_str()))
+        .collect();
+    let mut refs = HashSet::new();
+    for (file, content) in content_cache {
+        let hash_comments = matches!(
+            Lang::detect(Path::new(file)),
+            Some(Lang::Python) | Some(Lang::Bash)
+        );
+        let mut in_block = false;
+        for (idx, raw) in content.lines().enumerate() {
+            let line = strip_comments(raw, hash_comments, &mut in_block);
+            let bytes = line.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let ident = &line[start..i];
+                if known.contains(ident)
+                    && !line[i..].trim_start().starts_with('(')
+                    && !defs.contains(&(file.as_str(), idx + 1, ident))
+                {
+                    refs.insert(ident.to_owned());
+                }
+            }
+        }
+    }
+    refs
+}
+
+/// Drop `//` or `#` line comments and `/* */` block comments (C-like only).
+fn strip_comments(line: &str, hash_comments: bool, in_block: &mut bool) -> String {
+    if hash_comments {
+        return line.split('#').next().unwrap_or("").to_owned();
+    }
+    let mut out = String::new();
+    let mut rest = line;
+    loop {
+        if *in_block {
+            match rest.find("*/") {
+                Some(end) => {
+                    *in_block = false;
+                    rest = &rest[end + 2..];
+                }
+                None => return out,
+            }
+        }
+        let line_c = rest.find("//");
+        let block_c = rest.find("/*");
+        match (line_c, block_c) {
+            (Some(l), Some(b)) if b < l => {
+                out.push_str(&rest[..b]);
+                *in_block = true;
+                rest = &rest[b + 2..];
+            }
+            (None, Some(b)) => {
+                out.push_str(&rest[..b]);
+                *in_block = true;
+                rest = &rest[b + 2..];
+            }
+            (Some(l), _) => {
+                out.push_str(&rest[..l]);
+                return out;
+            }
+            (None, None) => {
+                out.push_str(rest);
+                return out;
+            }
+        }
+    }
 }
 
 fn collect_all_functions(
@@ -511,5 +607,44 @@ export class Store {
             "property-arrow method should be extracted: {:?}",
             funcs
         );
+    }
+
+    #[test]
+    fn test_generic_definitions_extracted() {
+        let pats = pats();
+        let go = "func PrintObjects[T runtime.Object](objs []T) {\n\tnewTable(objs)\n}\n\nfunc newTable(x any) {\n}\n";
+        let funcs = extract_functions(go, "a.go", &Lang::Go, &pats);
+        let names: Vec<&str> = funcs.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["PrintObjects", "newTable"]);
+
+        let ts = "export function pick<T>(xs: T[]): T {\n  return xs[0];\n}\n";
+        let funcs = extract_functions(ts, "a.ts", &Lang::JsTs, &pats);
+        assert!(funcs.iter().any(|f| f.name == "pick"), "{funcs:?}");
+
+        let rs = "pub(crate) const unsafe fn raw() {}\n";
+        let funcs = extract_functions(rs, "a.rs", &Lang::Rust, &pats);
+        assert!(funcs.iter().any(|f| f.name == "raw"), "{funcs:?}");
+    }
+
+    #[test]
+    fn test_value_refs_skip_comments_and_definitions() {
+        let pats = pats();
+        let src = "// newFailer builds a failer.\nfunc newFailer() {\n}\n\nfunc init() {\n\tregister(Reg{Value: newFailer})\n}\n\n// unused is documented only.\nfunc unused() {\n}\n\nfunc register(r any) {\n}\n";
+        let funcs = extract_functions(src, "a.go", &Lang::Go, &pats);
+        let known: HashSet<String> = funcs.iter().map(|f| f.name.clone()).collect();
+        let cache = HashMap::from([("a.go".to_owned(), src.to_owned())]);
+        let refs = find_value_refs(&funcs, &cache, &known);
+        assert!(refs.contains("newFailer"), "{refs:?}");
+        assert!(!refs.contains("unused"), "{refs:?}");
+    }
+
+    #[test]
+    fn test_strip_comments_block_spans_lines() {
+        let mut in_block = false;
+        assert_eq!(strip_comments("a /* b", false, &mut in_block), "a ");
+        assert!(in_block);
+        assert_eq!(strip_comments("c */ d // e", false, &mut in_block), " d ");
+        assert!(!in_block);
+        assert_eq!(strip_comments("x # y", true, &mut in_block), "x ");
     }
 }

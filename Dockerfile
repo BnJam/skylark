@@ -4,6 +4,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY lib ./lib
+COPY skills ./skills
 
 RUN cargo build --locked --release --package skylark
 

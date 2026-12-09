@@ -126,7 +126,7 @@ skylark lint                    # static checks: 10 rules across sh/py/ts/js/go/
 | `skylark entropy [path] [--sort]` | Shannon entropy + gzip compression ratio per file |
 | `skylark imports [path] [--type EXT]` | Import/require graph (Go package-level semantics; 8 languages) |
 | `skylark coupling [path]` | Uncle Bob package coupling — Ca, Ce, I, A, D' |
-| `skylark hotspots [path] [--since DATE]` | Tornhill hotspots — churn × complexity ranked |
+| `skylark hotspots [path] [--since DATE] [--skip-generated]` | Tornhill hotspots — churn × complexity ranked |
 | `skylark callgraph [path] [--god-threshold N]` | Function call graph — fan-in, fan-out, god-function detection |
 | `skylark clones [path] [--min-lines N] [--threshold F]` | Clone detection — type-2 (renamed-identifier) + partial block clones |
 | `skylark pkg-graph [path] [--type cargo\|go\|node\|python]` | Package/crate dependency graph from manifests |
@@ -150,7 +150,7 @@ skylark lint                    # static checks: 10 rules across sh/py/ts/js/go/
 | `skylark secrets [path]` | Scan for hardcoded credentials and API keys |
 | `skylark lint [path] [--severity LEVEL] [--rule ID]` | Static rule checks — emits `lint.finding` + `lint.summary` |
 | `skylark deadcode [path] [--include-exported]` | Dead code: functions with no internal callers (candidates only) |
-| `skylark coverage [path] [--min-fn-size N]` | Heuristic test coverage by naming convention |
+| `skylark coverage [path] [--report FILE]` | Coverage from instrumented reports (lcov, Go cover profile); never estimated |
 | `skylark doctor` | Check system dependencies and environment |
 
 ## Benchmarks
@@ -206,9 +206,11 @@ For detailed instructions on adding new subcommands, code style guidelines, test
 
 ## Agent integration
 
-`skills/skylark/SKILL.md` is the canonical agent skill. Symlink it into Claude Code, Codex, pi and opencode skill dirs:
+The binary embeds its agent skill. Install it for Claude Code (or any agent's skills dir):
 
 ```bash
-./scripts/install-skill.sh            # all locations
-./scripts/install-skill.sh --status   # show where it is installed
+mkdir -p ~/.claude/skills/skylark
+skylark skill > ~/.claude/skills/skylark/SKILL.md
 ```
+
+From a checkout, `./scripts/install-skill.sh` symlinks `skills/skylark/SKILL.md` into Claude Code, Codex, pi and opencode skill dirs (`--status` shows where).

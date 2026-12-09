@@ -19,48 +19,9 @@ pub struct Args {
     /// Include files normally excluded by ignore rules (.gitignore, build output dirs)
     #[arg(long)]
     pub no_ignore: bool,
-}
-
-fn match_fn_line(line: &str, lang: &Lang) -> Option<String> {
-    let t = line.trim();
-    let name = match lang {
-        Lang::Rust => regex::Regex::new(r"^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)")
-            .ok()?
-            .captures(t)
-            .map(|c| c[1].to_owned()),
-        Lang::Go => regex::Regex::new(r"^func\s+(?:\([^)]*\)\s+)?(\w+)\s*\(")
-            .ok()?
-            .captures(t)
-            .map(|c| c[1].to_owned()),
-        Lang::Python => regex::Regex::new(r"^(?:async\s+)?def\s+(\w+)\s*\(")
-            .ok()?
-            .captures(t)
-            .map(|c| c[1].to_owned()),
-        Lang::Bash => regex::Regex::new(r"^(?:function\s+(\w+)\s*[({]|(\w+)\s*\(\s*\)\s*\{)")
-            .ok()?
-            .captures(t)
-            .and_then(|c| c.get(1).or_else(|| c.get(2)).map(|m| m.as_str().to_owned())),
-        Lang::JsTs => {
-            let re_fn =
-                regex::Regex::new(r"^(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*\(").ok()?;
-            let re_arr = regex::Regex::new(
-                r"^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s+)?\(?",
-            )
-            .ok()?;
-            re_fn.captures(t).map(|c| c[1].to_owned()).or_else(|| {
-                if t.contains("=>") {
-                    re_arr.captures(t).map(|c| c[1].to_owned())
-                } else {
-                    None
-                }
-            })
-        }
-    }?;
-    if name.is_empty() {
-        None
-    } else {
-        Some(name)
-    }
+    /// Skip files marked generated (`Code generated ... DO NOT EDIT`, `@generated`)
+    #[arg(long)]
+    pub skip_generated: bool,
 }
 
 #[derive(Default)]
@@ -104,7 +65,11 @@ pub fn run(args: Args) -> anyhow::Result<()> {
         if stats.churn < args.min_churn {
             continue;
         }
-        results.push(hotspot_record(&path_str, f, stats));
+        let content = fs::read_to_string(f).unwrap_or_default();
+        if args.skip_generated && is_generated(&content.lines().collect::<Vec<_>>()) {
+            continue;
+        }
+        results.push(hotspot_record(&path_str, f, &content, stats));
     }
 
     results.sort_by(|a, b| {
@@ -185,7 +150,12 @@ fn file_lookup_key(f: &std::path::Path, repo: &std::path::Path) -> String {
 }
 
 /// Build the `hotspots.file` NDJSON record for a single file.
-fn hotspot_record(path_str: &str, path: &std::path::Path, stats: &ChurnStats) -> serde_json::Value {
+fn hotspot_record(
+    path_str: &str,
+    path: &std::path::Path,
+    content: &str,
+    stats: &ChurnStats,
+) -> serde_json::Value {
     let fix_ratio = if stats.churn > 0 {
         (stats.fix_count as f64 / stats.churn as f64 * 100.0).round() / 100.0
     } else {
@@ -196,7 +166,7 @@ fn hotspot_record(path_str: &str, path: &std::path::Path, stats: &ChurnStats) ->
     } else {
         0
     };
-    let (max_cyclo, fn_count) = compute_file_complexity(path);
+    let (max_cyclo, fn_count) = compute_file_complexity(path, content);
     let score = stats.churn * max_cyclo;
     json!({
         "path":               path_str,
@@ -209,38 +179,25 @@ fn hotspot_record(path_str: &str, path: &std::path::Path, stats: &ChurnStats) ->
     })
 }
 
-fn compute_file_complexity(path: &std::path::Path) -> (usize, usize) {
+fn compute_file_complexity(path: &std::path::Path, content: &str) -> (usize, usize) {
     let Some(lang) = Lang::detect(path) else {
         return loc_proxy(path);
     };
-    let Ok(content) = fs::read_to_string(path) else {
-        return (1, 0);
-    };
     let lines: Vec<&str> = content.lines().collect();
-    let mut max_cyclo = 0usize;
-    let mut fn_count = 0usize;
-
-    for (i, line) in lines.iter().enumerate() {
-        let Some(_) = match_fn_line(line, &lang) else {
-            continue;
-        };
-        let end = match lang {
-            Lang::Python => find_end_indent(&lines, i),
-            _ => find_end_brace(&lines, i),
-        };
-        let body = lines[i.min(lines.len())..end.min(lines.len())].join("\n");
-        let cyclo = 1 + branch_count(&body);
-        if cyclo > max_cyclo {
-            max_cyclo = cyclo;
-        }
-        fn_count += 1;
+    let funcs = callgraph::file_functions(content, &path.to_string_lossy(), &lang);
+    if funcs.is_empty() {
+        return loc_proxy(path);
     }
-
-    if fn_count == 0 {
-        loc_proxy(path)
-    } else {
-        (max_cyclo, fn_count)
-    }
+    let max_cyclo = funcs
+        .iter()
+        .map(|f| {
+            let body =
+                lines[(f.start_line - 1).min(lines.len())..f.end_line.min(lines.len())].join("\n");
+            1 + branch_count(&body)
+        })
+        .max()
+        .unwrap_or(0);
+    (max_cyclo, funcs.len())
 }
 
 /// Files with no parseable functions (lockfiles, JSON manifests, markdown, …)

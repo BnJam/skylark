@@ -60,7 +60,21 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     let edges = collect_edges(&target, args.manifest_type.as_deref(), args.external);
 
     if edges.is_empty() {
-        emit::warn("no package manifest files found");
+        let manifests = ["Cargo.toml", "go.mod", "package.json", "requirements.txt"]
+            .iter()
+            .map(|m| find_files(&target, m).len())
+            .sum::<usize>();
+        if manifests == 0 {
+            emit::warn("no package manifest files found");
+        } else if args.external {
+            emit::warn(&format!(
+                "{manifests} manifest(s) found but no dependency edges"
+            ));
+        } else {
+            emit::warn(&format!(
+                "{manifests} manifest(s) found but no internal dependency edges; pass --external for third-party deps"
+            ));
+        }
         emit::meta(0, false, start);
         return Ok(());
     }
@@ -98,10 +112,13 @@ fn cargo_edges(root: &Path, include_external: bool) -> Vec<PkgEdge> {
         Err(_) => return vec![],
     };
 
-    // Collect workspace members (relative paths)
-    let members = parse_cargo_workspace_members(&content);
+    // Workspace members (relative paths); a single crate is its own member.
+    let mut members = parse_cargo_workspace_members(&content);
     if members.is_empty() {
-        return vec![];
+        if parse_cargo_package_name(&content).is_none() {
+            return vec![];
+        }
+        members.push(".".to_owned());
     }
 
     // Normalise member paths relative to root for later lookup
@@ -251,7 +268,6 @@ fn parse_workspace_dep_info(toml: &str) -> HashMap<String, Option<String>> {
     result
 }
 
-#[allow(dead_code)]
 fn parse_cargo_package_name(toml: &str) -> Option<String> {
     let mut in_pkg = false;
     for line in toml.lines() {
@@ -453,42 +469,29 @@ fn extract_quoted_after(s: &str, key: &str) -> Option<String> {
 fn go_edges(root: &Path, include_external: bool) -> Vec<PkgEdge> {
     let mut edges = Vec::new();
 
-    // Find all go.mod files
-    let gomod_files = find_files(root, "go.mod");
-    if gomod_files.is_empty() {
-        return edges;
-    }
+    // Local modules: module path → directory relative to root.
+    let module_dirs: HashMap<String, String> = find_files(root, "go.mod")
+        .iter()
+        .filter_map(|f| Some((parse_go_module_name(f)?, manifest_dir(root, f))))
+        .collect();
 
-    // Collect all local module paths (from replace directives or same module prefix)
-    let mut module_names: Vec<String> = Vec::new();
-    for f in &gomod_files {
-        if let Some(name) = parse_go_module_name(f) {
-            module_names.push(name);
-        }
-    }
-
-    for f in &gomod_files {
-        let content = match std::fs::read_to_string(f) {
-            Ok(c) => c,
-            Err(_) => continue,
+    for (from_module, from) in &module_dirs {
+        let Ok(content) = std::fs::read_to_string(root.join(from).join("go.mod")) else {
+            continue;
         };
-        let from_module = match parse_go_module_name(f) {
-            Some(n) => n,
-            None => continue,
-        };
-        let from = f
-            .strip_prefix(root)
-            .map(|p| p.parent().unwrap_or(p).to_string_lossy().to_string())
-            .unwrap_or_else(|_| ".".to_owned());
-
         let replace_locals = parse_go_replaces(&content);
 
         for (dep, _version) in parse_go_requires(&content) {
-            let is_local = replace_locals.contains(&dep)
-                || module_names
-                    .iter()
-                    .any(|m| dep == *m || dep.starts_with(&format!("{}/", m)));
-            if is_local {
+            if dep == *from_module {
+                continue;
+            }
+            if let Some(dir) = module_dirs.get(&dep) {
+                edges.push(PkgEdge {
+                    from: from.clone(),
+                    to: dir.clone(),
+                    kind: "workspace",
+                });
+            } else if replace_locals.contains(&dep) {
                 edges.push(PkgEdge {
                     from: from.clone(),
                     to: dep,
@@ -501,9 +504,9 @@ fn go_edges(root: &Path, include_external: bool) -> Vec<PkgEdge> {
                     kind: "external",
                 });
             }
-            let _ = from_module.as_str(); // suppress warning
         }
     }
+    edges.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
     edges
 }
 
@@ -586,10 +589,7 @@ fn node_edges(root: &Path, include_external: bool) -> Vec<PkgEdge> {
         if let Ok(content) = std::fs::read_to_string(f) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
                 if let Some(name) = v["name"].as_str() {
-                    let rel = f
-                        .strip_prefix(root)
-                        .map(|p| p.parent().unwrap_or(p).to_string_lossy().to_string())
-                        .unwrap_or_else(|_| ".".to_owned());
+                    let rel = manifest_dir(root, f);
                     workspace_names.insert(name.to_owned(), rel);
                 }
             }
@@ -606,10 +606,7 @@ fn node_edges(root: &Path, include_external: bool) -> Vec<PkgEdge> {
             Err(_) => continue,
         };
         let from_name = v["name"].as_str().unwrap_or("").to_owned();
-        let from = f
-            .strip_prefix(root)
-            .map(|p| p.parent().unwrap_or(p).to_string_lossy().to_string())
-            .unwrap_or_else(|_| ".".to_owned());
+        let from = manifest_dir(root, f);
         if from_name.is_empty() {
             continue;
         }
@@ -668,10 +665,7 @@ fn python_edges(root: &Path, include_external: bool) -> Vec<PkgEdge> {
             Ok(c) => c,
             Err(_) => continue,
         };
-        let from = req_file
-            .strip_prefix(root)
-            .map(|p| p.parent().unwrap_or(p).to_string_lossy().to_string())
-            .unwrap_or_else(|_| ".".to_owned());
+        let from = manifest_dir(root, &req_file);
         for line in content.lines() {
             let t = line.trim();
             if t.is_empty() || t.starts_with('#') || t.starts_with('-') {
@@ -698,6 +692,19 @@ fn python_edges(root: &Path, include_external: bool) -> Vec<PkgEdge> {
 // ---------------------------------------------------------------------------
 // Utilities
 // ---------------------------------------------------------------------------
+
+/// Directory of manifest `f` relative to `root`; "." for the root itself.
+fn manifest_dir(root: &Path, f: &Path) -> String {
+    let rel = f
+        .strip_prefix(root)
+        .map(|p| p.parent().unwrap_or(p).to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    if rel.is_empty() {
+        ".".to_owned()
+    } else {
+        rel
+    }
+}
 
 fn find_files(root: &Path, name: &str) -> Vec<PathBuf> {
     let mut results = Vec::new();
@@ -733,5 +740,27 @@ fn find_files_recursive(dir: &Path, name: &str, out: &mut Vec<PathBuf>, depth: u
         } else if fname == name {
             out.push(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_single_crate_external_deps() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("Cargo.toml"),
+            "[package]\nname = \"solo\"\n\n[dependencies]\nserde = \"1\"\n",
+        )
+        .unwrap();
+        assert!(cargo_edges(dir.path(), false).is_empty());
+        let edges = cargo_edges(dir.path(), true);
+        assert_eq!(edges.len(), 1);
+        assert_eq!(
+            (edges[0].from.as_str(), edges[0].to.as_str()),
+            (".", "serde")
+        );
     }
 }

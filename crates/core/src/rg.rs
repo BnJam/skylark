@@ -133,12 +133,16 @@ fn type_args(t: &str) -> Vec<String> {
     ]
 }
 
-/// Surface rg's stderr on exit 2 (error) as a warning.
+/// Surface rg's stderr on exit 2 (error) as a warning. "No files were
+/// searched" (a type with no matching files) is an empty result, not an error.
 fn warn_rg_error(out: &std::process::Output) {
     if out.status.code() != Some(2) {
         return;
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains("No files were searched") {
+        return;
+    }
     if let Some(line) = stderr.lines().find(|l| !l.trim().is_empty()) {
         emit::warn(line.trim());
     }

@@ -35,7 +35,8 @@ struct FuncRecord {
     start_line: usize,
     end_line: usize,
     fps: HashSet<u64>,
-    tokens: Vec<String>,
+    token_count: usize,
+    kgrams: Vec<u64>,
 }
 
 /// Cap for block-similarity DP (longest common token run). Pairs where either
@@ -51,6 +52,9 @@ const MIN_BLOCK_TOKENS: usize = 150;
 /// running for a candidate pair.
 const MIN_SHARED_FPS: usize = 8;
 
+/// Fingerprints shared by more functions than this do not seed candidate pairs.
+const MAX_FP_BUCKET: usize = 64;
+
 pub fn run(args: Args) -> anyhow::Result<()> {
     let start = Instant::now();
     let target = args.path.clone().unwrap_or_else(|| PathBuf::from("."));
@@ -61,7 +65,16 @@ pub fn run(args: Args) -> anyhow::Result<()> {
 
     let mut pairs: Vec<(f64, usize, usize)> = candidates
         .into_iter()
-        .filter_map(|(a, b)| {
+        .filter_map(|((a, b), seeded)| {
+            // Seeded counts skip boilerplate fingerprints, so they bound the
+            // exact overlap from below; drop pairs that cannot reach the
+            // threshold even if every boilerplate fingerprint were shared.
+            let (la, lb) = (records[a].fps.len(), records[b].fps.len());
+            let max_shared = la.min(lb);
+            let max_jac = max_shared as f64 / la.max(lb) as f64;
+            if seeded < MIN_SHARED_FPS && max_jac < args.threshold {
+                return None;
+            }
             let shared = fps_intersection(&records[a].fps, &records[b].fps);
             let union = records[a].fps.len() + records[b].fps.len() - shared;
             let jac = if union == 0 {
@@ -76,15 +89,18 @@ pub fn run(args: Args) -> anyhow::Result<()> {
             // tokens (~15+ lines) is reported even when the ratio is small.
             let mut sim = jac;
             let mut run = 0usize;
+            let min_tokens = records[a].token_count.min(records[b].token_count);
+            // A shared run of n tokens spans n-KGRAM+1 k-grams, and winnowing
+            // keeps one fingerprint per WINDOW of them; halve for hash repeats.
+            let need_run = MIN_BLOCK_TOKENS.min((args.threshold * min_tokens as f64) as usize);
+            let need_shared = (need_run.saturating_sub(KGRAM - 1) / WINDOW / 2).max(MIN_SHARED_FPS);
             if jac < args.threshold
-                && shared >= MIN_SHARED_FPS
-                && records[a].tokens.len() <= MAX_BLOCK_TOKENS
-                && records[b].tokens.len() <= MAX_BLOCK_TOKENS
+                && shared >= need_shared
+                && records[a].token_count <= MAX_BLOCK_TOKENS
+                && records[b].token_count <= MAX_BLOCK_TOKENS
             {
-                run = longest_common_run(&records[a].tokens, &records[b].tokens);
-                let block =
-                    run as f64 / records[a].tokens.len().min(records[b].tokens.len()) as f64;
-                sim = sim.max(block);
+                run = longest_common_run(&records[a].kgrams, &records[b].kgrams);
+                sim = sim.max(run as f64 / min_tokens as f64);
             }
             let significant_block = run >= MIN_BLOCK_TOKENS;
             if sim >= args.threshold || significant_block {
@@ -96,8 +112,8 @@ pub fn run(args: Args) -> anyhow::Result<()> {
         .collect();
 
     pairs.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal));
+    let truncated = pairs.len() > args.limit;
     pairs.truncate(args.limit);
-    let truncated = pairs.len() == args.limit;
 
     for (sim, a, b) in &pairs {
         let ra = &records[*a];
@@ -130,40 +146,35 @@ fn fingerprint_functions(files: &[PathBuf], min_lines: usize, normalize: bool) -
             Ok(s) if !s.is_empty() => s,
             _ => continue,
         };
-
-        for sym in syms
+        let funcs: Vec<_> = syms
             .iter()
             .filter(|s| matches!(s.kind.as_str(), "function" | "method" | "getter" | "setter"))
-        {
-            let loc = sym.end_line.saturating_sub(sym.start_line) + 1;
-            if loc < min_lines {
-                continue;
-            }
+            .filter(|s| s.end_line.saturating_sub(s.start_line) + 1 >= min_lines)
+            .collect();
+        if funcs.is_empty() {
+            continue;
+        }
+        let ranges: Vec<_> = funcs.iter().map(|s| (s.start_line, s.end_line)).collect();
+        let Ok(all_tokens) = ts::range_tokens(f, &ranges, normalize) else {
+            continue;
+        };
 
-            let tokens = match if normalize {
-                ts::normalized_tokens(f, sym.start_line, sym.end_line)
-            } else {
-                ts::raw_tokens(f, sym.start_line, sym.end_line)
-            } {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
+        for (sym, tokens) in funcs.into_iter().zip(all_tokens) {
             if tokens.len() < MIN_TOKENS {
                 continue;
             }
-
             let fps = winnow(&tokens, KGRAM, WINDOW);
             if fps.is_empty() {
                 continue;
             }
-
             records.push(FuncRecord {
                 path: sym.path.clone(),
                 name: sym.name.clone(),
                 start_line: sym.start_line,
                 end_line: sym.end_line,
                 fps,
-                tokens,
+                token_count: tokens.len(),
+                kgrams: kgram_hashes(&tokens),
             });
         }
     }
@@ -171,7 +182,11 @@ fn fingerprint_functions(files: &[PathBuf], min_lines: usize, normalize: bool) -
     records
 }
 
-fn find_candidate_pairs(records: &[FuncRecord]) -> HashSet<(usize, usize)> {
+/// Pairs sharing at least one fingerprint, with their shared count.
+///
+/// Fingerprints present in more than `MAX_FP_BUCKET` functions are boilerplate
+/// (e.g. error-return idioms) and are not used to seed pairs.
+fn find_candidate_pairs(records: &[FuncRecord]) -> HashMap<(usize, usize), usize> {
     let mut index: HashMap<u64, Vec<usize>> = HashMap::new();
     for (i, rec) in records.iter().enumerate() {
         for &fp in &rec.fps {
@@ -179,16 +194,16 @@ fn find_candidate_pairs(records: &[FuncRecord]) -> HashSet<(usize, usize)> {
         }
     }
 
-    let mut pairs: HashSet<(usize, usize)> = HashSet::new();
+    let mut pairs: HashMap<(usize, usize), usize> = HashMap::new();
     for bucket in index.values() {
-        if bucket.len() < 2 {
+        if bucket.len() < 2 || bucket.len() > MAX_FP_BUCKET {
             continue;
         }
         for i in 0..bucket.len() {
             for j in (i + 1)..bucket.len() {
                 let a = bucket[i].min(bucket[j]);
                 let b = bucket[i].max(bucket[j]);
-                pairs.insert((a, b));
+                *pairs.entry((a, b)).or_default() += 1;
             }
         }
     }
@@ -258,41 +273,35 @@ fn fps_intersection(a: &HashSet<u64>, b: &HashSet<u64>) -> usize {
     a.intersection(b).count()
 }
 
-/// Longest common contiguous token run between two normalised token sequences.
+/// Longest common contiguous token run, given two k-gram hash sequences.
 ///
-/// Implemented over k-gram hashes: consecutive matching k-grams at a constant
-/// offset imply a contiguous shared run. Approximates the exact token-level
-/// longest common substring within `KGRAM - 1` tokens (it cannot see runs
-/// shorter than `KGRAM`) which is sufficient for clone reporting.
-fn longest_common_run(a: &[String], b: &[String]) -> usize {
-    if a.len() < KGRAM || b.len() < KGRAM {
+/// Consecutive matching k-grams on one diagonal imply a contiguous shared run.
+/// Approximates the exact token-level longest common substring within
+/// `KGRAM - 1` tokens (runs shorter than `KGRAM` are invisible).
+fn longest_common_run(ka: &[u64], kb: &[u64]) -> usize {
+    if ka.is_empty() || kb.is_empty() {
         return 0;
     }
-    let ka = kgram_hashes(a);
-    let kb = kgram_hashes(b);
     let mut pos_a: HashMap<u64, Vec<usize>> = HashMap::new();
     for (i, &h) in ka.iter().enumerate() {
         pos_a.entry(h).or_default().push(i);
     }
-    // ext[(delta, i)] = number of consecutive matching k-grams ending at
-    // k-gram i in `a` and j = i - delta in `b`.
-    let mut ext: HashMap<(isize, usize), usize> = HashMap::new();
+    // Per diagonal (i - j + kb.len()): last matched j and current run length.
+    let mut diag: Vec<(usize, usize)> = vec![(usize::MAX, 0); ka.len() + kb.len()];
     let mut best = 0usize;
     for (j, &h) in kb.iter().enumerate() {
-        if let Some(positions) = pos_a.get(&h) {
-            for &i in positions {
-                let delta = i as isize - j as isize;
-                let prev = if i > 0 {
-                    ext.get(&(delta, i - 1)).copied().unwrap_or(0)
-                } else {
-                    0
-                };
-                let cur = prev + 1;
-                ext.insert((delta, i), cur);
-                if cur > best {
-                    best = cur;
-                }
-            }
+        let Some(positions) = pos_a.get(&h) else {
+            continue;
+        };
+        for &i in positions {
+            let d = &mut diag[i + kb.len() - j];
+            d.1 = if d.0 != usize::MAX && d.0 + 1 == j {
+                d.1 + 1
+            } else {
+                1
+            };
+            d.0 = j;
+            best = best.max(d.1);
         }
     }
     if best == 0 {
@@ -315,6 +324,10 @@ fn kgram_hashes(tokens: &[String]) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lcr(a: &[String], b: &[String]) -> usize {
+        longest_common_run(&kgram_hashes(a), &kgram_hashes(b))
+    }
 
     fn toks(s: &str) -> Vec<String> {
         s.split_whitespace().map(|t| t.to_owned()).collect()
@@ -391,14 +404,14 @@ mod tests {
     #[test]
     fn test_longest_common_run_identical_sequences() {
         let t = toks("fn VAR ( ) { return LIT ; }");
-        assert_eq!(longest_common_run(&t, &t), t.len());
+        assert_eq!(lcr(&t, &t), t.len());
     }
 
     #[test]
     fn test_longest_common_run_no_overlap() {
         let a = toks("a b c d e");
         let b = toks("f g h i j");
-        assert_eq!(longest_common_run(&a, &b), 0);
+        assert_eq!(lcr(&a, &b), 0);
     }
 
     #[test]
@@ -417,7 +430,7 @@ mod tests {
         let a = pad("a");
         let b = pad("b");
         // Jaccard on whole-function fingerprints would be near zero; the run is the 10-token block.
-        let run = longest_common_run(&a, &b);
+        let run = lcr(&a, &b);
         assert_eq!(run, block.len());
         let sim = run as f64 / (a.len().min(b.len()) as f64);
         assert!(
@@ -430,13 +443,13 @@ mod tests {
     fn test_longest_common_run_prefix_share() {
         let a = toks("if VAR === undefined ? { } : { VAR } return VAR ;");
         let b = toks("if VAR === undefined ? { } : { VAR } return LIT ; x y");
-        assert_eq!(longest_common_run(&a, &b), 12);
+        assert_eq!(lcr(&a, &b), 12);
     }
 
     #[test]
     fn test_longest_common_run_empty() {
         let a = toks("a b");
         let b: Vec<String> = vec![];
-        assert_eq!(longest_common_run(&a, &b), 0);
+        assert_eq!(lcr(&a, &b), 0);
     }
 }

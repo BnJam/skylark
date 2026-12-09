@@ -44,6 +44,8 @@ const FRAMEWORK_ENTRY_PATTERNS: &[&str] = &[
     r"^urlpatterns_\w+$",
     // JS/TS Express/Hono/Fastify
     r"^handle\w+$",
+    // React class-component lifecycle
+    r"^(componentDid(Mount|Update|Catch)|componentWillUnmount|shouldComponentUpdate|getDerivedState(FromProps|FromError)|getSnapshotBeforeUpdate)$",
 ];
 
 /// Compile the entry-point regex set from user-supplied patterns, an optional
@@ -123,6 +125,8 @@ fn is_test_function(sym: &ts::TsSymbol) -> bool {
     if sym.path.contains("/tests/")
         || sym.path.contains("/test/")
         || sym.path.contains("_test.")
+        || sym.path.contains(".test.")
+        || sym.path.contains(".spec.")
         || sym.path.ends_with("test.rs")
     {
         return true;
@@ -133,6 +137,35 @@ fn is_test_function(sym: &ts::TsSymbol) -> bool {
 fn is_exported(sym: &ts::TsSymbol) -> bool {
     let first = sym.name.chars().next().unwrap_or('_');
     first.is_uppercase() || first == '_'
+}
+
+/// `pub` (Rust) or `export` (JS/TS) on the definition line.
+pub fn declared_public(sym: &ts::TsSymbol, contents: &HashMap<String, String>) -> bool {
+    let Some(line) = contents
+        .get(&sym.path)
+        .and_then(|c| c.lines().nth(sym.start_line.saturating_sub(1)))
+    else {
+        return false;
+    };
+    let t = line.trim_start();
+    t.starts_with("export ") || t.starts_with("pub ")
+}
+
+/// Rust function annotated `#[test]` (or `#[tokio::test]` etc.).
+pub fn has_test_attribute(sym: &ts::TsSymbol, contents: &HashMap<String, String>) -> bool {
+    let Some(content) = contents.get(&sym.path) else {
+        return false;
+    };
+    let lines: Vec<&str> = content
+        .lines()
+        .take(sym.start_line.saturating_sub(1))
+        .collect();
+    lines
+        .iter()
+        .rev()
+        .map(|l| l.trim())
+        .take_while(|l| l.starts_with("#[") || l.starts_with("///") || l.is_empty())
+        .any(|l| l.starts_with("#[") && l.contains("test]"))
 }
 
 /// Sort dead candidates by (path, start_line) — deterministic output order.
@@ -216,6 +249,49 @@ mod tests {
     #[test]
     fn test_is_test_function_regular_name() {
         assert!(!is_test_function(&sym("handle_request", "lib.rs")));
+    }
+
+    #[test]
+    fn test_declared_public_keywords() {
+        let contents = HashMap::from([
+            (
+                "a.ts".to_owned(),
+                "export function f() {}\nfunction g() {}".to_owned(),
+            ),
+            (
+                "a.rs".to_owned(),
+                "pub fn f() {}\npub(crate) fn g() {}".to_owned(),
+            ),
+        ]);
+        let at = |path: &str, line: usize| TsSymbol {
+            start_line: line,
+            ..sym("f", path)
+        };
+        assert!(declared_public(&at("a.ts", 1), &contents));
+        assert!(!declared_public(&at("a.ts", 2), &contents));
+        assert!(declared_public(&at("a.rs", 1), &contents));
+        assert!(!declared_public(&at("a.rs", 2), &contents));
+    }
+
+    #[test]
+    fn test_has_test_attribute() {
+        let contents = HashMap::from([(
+            "a.rs".to_owned(),
+            "#[test]\nfn checks() {}\n\nfn plain() {}\n#[tokio::test]\nasync fn t() {}".to_owned(),
+        )]);
+        let at = |line: usize| TsSymbol {
+            start_line: line,
+            ..sym("f", "a.rs")
+        };
+        assert!(has_test_attribute(&at(2), &contents));
+        assert!(!has_test_attribute(&at(4), &contents));
+        assert!(has_test_attribute(&at(6), &contents));
+    }
+
+    #[test]
+    fn test_is_test_function_js_conventions() {
+        assert!(is_test_function(&sym("helper", "src/a.test.ts")));
+        assert!(is_test_function(&sym("helper", "src/a.spec.tsx")));
     }
 
     #[test]

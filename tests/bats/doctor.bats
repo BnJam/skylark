@@ -10,13 +10,12 @@ load helpers
     has_type "$output" "doctor.check"
 }
 
-@test "doctor: final line is doctor.summary" {
+@test "doctor: doctor.summary precedes the final meta line" {
     run "$SKYLARK" doctor
     [ "$status" -eq 0 ]
-    # Extract the last non-empty line's type
-    local last_type
-    last_type=$(echo "$output" | grep -v '^$' | tail -1 | jq -r '.type')
-    [ "$last_type" = "doctor.summary" ]
+    local types
+    types=$(echo "$output" | grep -v '^$' | tail -2 | jq -r '.type' | tr '\n' ' ')
+    [ "$types" = "doctor.summary meta " ]
 }
 
 @test "doctor: honors SKYLARK_GIT and SKYLARK_RG overrides" {

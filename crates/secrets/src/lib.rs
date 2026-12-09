@@ -37,7 +37,7 @@ fn patterns() -> Vec<Pattern> {
         },
         Pattern {
             kind: "gitlab_token",
-            pattern: r"gl[a-z]{2,}-[A-Za-z0-9_\-]{15,}",
+            pattern: r"\b(?:glpat|glptt|gldt|glrt|glcbt|glsoat|glimt|glagent|gloas|glft|glffct)-[A-Za-z0-9_\-]{15,}",
         },
         Pattern {
             kind: "private_key_pem",
@@ -290,9 +290,11 @@ mod tests {
         assert!(re.is_match("glcbt-abcdefghijklmnopqrst"));
         assert!(re.is_match("glsoat-abcdefghijklmnopqrst"));
 
-        // Should not match short tokens or invalid prefixes
+        // Should not match short tokens, invalid prefixes or ordinary words
         assert!(!re.is_match("glpat-short"));
         assert!(!re.is_match("invalid-abcdefghijklmnopqr"));
+        assert!(!re.is_match("kargo-global-service-accounts"));
+        assert!(!re.is_match("xglpat-abcdefghijklmnopqrst"));
     }
 
     #[test]

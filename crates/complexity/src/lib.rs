@@ -57,13 +57,6 @@ fn cognitive(body: &str) -> usize {
     score
 }
 
-/// True when the file header carries a generated-code marker.
-fn is_generated(lines: &[&str]) -> bool {
-    lines.iter().take(20).any(|l| {
-        (l.contains("Code generated") && l.contains("DO NOT EDIT")) || l.contains("@generated")
-    })
-}
-
 fn risk_label(v: usize) -> &'static str {
     match v {
         1..=5 => "low",

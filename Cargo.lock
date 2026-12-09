@@ -403,8 +403,8 @@ name = "hotspots"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "callgraph",
  "clap",
- "regex",
  "serde",
  "serde_json",
  "skylark-core",
@@ -516,6 +516,7 @@ dependencies = [
  "serde",
  "serde_json",
  "skylark-core",
+ "tempfile",
 ]
 
 [[package]]

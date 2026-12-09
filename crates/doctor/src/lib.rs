@@ -5,6 +5,7 @@ use std::fs;
 pub struct Args {}
 
 pub fn run(_args: Args) -> anyhow::Result<()> {
+    let start = std::time::Instant::now();
     let mut ok = 0;
     let mut warn = 0;
     let mut fail = 0;
@@ -68,18 +69,16 @@ pub fn run(_args: Args) -> anyhow::Result<()> {
         "ok"
     };
 
-    let summary = serde_json::json!({
-        "schema": "skylark",
-        "schema_version": "1",
-        "type": "doctor.summary",
-        "data": {
+    skylark_core::emit::emit(
+        "doctor.summary",
+        serde_json::json!({
             "ok": ok,
             "warn": warn,
             "fail": fail,
             "overall": overall
-        }
-    });
-    println!("{}", summary);
+        }),
+    );
+    skylark_core::emit::meta(ok + warn + fail, false, start);
 
     // Exit code
     let exit_code = match overall {

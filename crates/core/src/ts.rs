@@ -309,70 +309,51 @@ fn run_signature_query(
 // Token extraction
 // ---------------------------------------------------------------------------
 
-/// Walk a parsed file and return a normalised token sequence for the function
-/// body spanning `[start_line, end_line]` (1-indexed, inclusive).
+/// Token sequences for each `(start_line, end_line)` range (1-indexed, inclusive),
+/// parsing the file once.
 ///
-/// Identifiers → "VAR", literals → "LIT", structural tokens emitted verbatim.
-/// Comments are skipped. Returns an empty vec for unsupported file types.
-pub fn normalized_tokens(
+/// With `normalize`, identifiers become "VAR" and literals "LIT"; otherwise raw
+/// leaf text is kept. Comments are skipped. Unsupported file types yield empty vecs.
+pub fn range_tokens(
     path: &Path,
-    start_line: usize,
-    end_line: usize,
-) -> crate::Result<Vec<String>> {
-    tokens_impl(path, start_line, end_line, true)
-}
-
-/// Like `normalized_tokens` but emits raw identifier/literal text instead of
-/// substituting "VAR"/"LIT". Useful for type-1 exact-match detection.
-pub fn raw_tokens(path: &Path, start_line: usize, end_line: usize) -> crate::Result<Vec<String>> {
-    tokens_impl(path, start_line, end_line, false)
-}
-
-fn tokens_impl(
-    path: &Path,
-    start_line: usize,
-    end_line: usize,
+    ranges: &[(usize, usize)],
     normalize: bool,
-) -> crate::Result<Vec<String>> {
+) -> crate::Result<Vec<Vec<String>>> {
+    let empty = || vec![Vec::new(); ranges.len()];
     let (lang, _) = match language_and_query(path) {
         Some(p) => p,
-        None => return Ok(vec![]),
+        None => return Ok(empty()),
     };
     let content = fs::read_to_string(path)?;
     let bytes = content.as_bytes();
 
     let mut parser = Parser::new();
     if parser.set_language(&lang).is_err() {
-        return Ok(vec![]);
+        return Ok(empty());
     }
     let Some(tree) = parser.parse(&content, None) else {
-        return Ok(vec![]);
+        return Ok(empty());
     };
 
-    let start_byte = byte_offset_of_line(&content, start_line - 1);
-    let end_byte = byte_offset_of_line(&content, end_line);
+    let mut line_starts = vec![0usize];
+    line_starts.extend(content.match_indices('\n').map(|(i, _)| i + 1));
+    let offset = |line_idx: usize| line_starts.get(line_idx).copied().unwrap_or(content.len());
 
-    let mut tokens = Vec::new();
-    collect_tokens(
-        tree.root_node(),
-        bytes,
-        start_byte,
-        end_byte,
-        normalize,
-        &mut tokens,
-    );
-    Ok(tokens)
-}
-
-pub(crate) fn byte_offset_of_line(content: &str, line_idx: usize) -> usize {
-    let mut offset = 0usize;
-    for (i, line) in content.split('\n').enumerate() {
-        if i >= line_idx {
-            break;
-        }
-        offset += line.len() + 1; // +1 for the '\n'
-    }
-    offset.min(content.len())
+    Ok(ranges
+        .iter()
+        .map(|&(start_line, end_line)| {
+            let mut tokens = Vec::new();
+            collect_tokens(
+                tree.root_node(),
+                bytes,
+                offset(start_line.saturating_sub(1)),
+                offset(end_line),
+                normalize,
+                &mut tokens,
+            );
+            tokens
+        })
+        .collect())
 }
 
 fn node_label(node: Node, source: &[u8], normalize: bool) -> String {

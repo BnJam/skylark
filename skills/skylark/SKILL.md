@@ -52,7 +52,7 @@ skylark lint              # static rule checks across all languages
 | Shannon entropy + compression ratio per file | `skylark entropy [path] [--type EXT] [--sort] [--min-entropy N] [--limit N]` |
 | Import graph with Go package-level semantics | `skylark imports [path] [--type EXT] [--no-ignore] [--limit N]` |
 | Uncle Bob package coupling (Ca/Ce/I/A/D') | `skylark coupling [path] [--type EXT] [--local-prefix PREFIX] [--no-ignore] [--limit N]` |
-| Tornhill hotspots (churn × complexity) | `skylark hotspots [path] [--since DATE] [--min-churn N] [--type EXT] [--no-ignore] [--limit N]` |
+| Tornhill hotspots (churn × complexity) | `skylark hotspots [path] [--since DATE] [--min-churn N] [--type EXT] [--skip-generated] [--no-ignore] [--limit N]` |
 | Function-level call graph (fan-in/fan-out) | `skylark callgraph [path] [--type EXT] [--god-threshold N] [--limit N]` |
 | Type-2 clone detection + partial block clones (renamed-identifier or duplicated block ≥ ~15 lines) | `skylark clones [path] [--min-lines N] [--threshold F] [--type EXT] [--no-normalize] [--limit N]` |
 
@@ -141,8 +141,11 @@ Always check `meta.truncated`. If `true`, narrow the query or raise `--limit`.
 - Set `SKYLARK_DEBUG=1` to emit `debug.command` traces before/after each rg/git subprocess call.
 - `skylark rank --pkg-graph` and `skylark trophic --pkg-graph` use Cargo/go.mod/package.json manifests instead of `use` statements — gives meaningful architecture signal for Rust workspaces.
 - `skylark coverage` *ingests* your language's coverage report (lcov from c8/nyc/llvm-cov/tarpaulin/pytest, Go cover profile) — it never runs tests or estimates a percentage. Without a report it emits a `warning` naming the native command to use; `--report FILE` parses one explicitly. `coverage.summary` is line-based ground truth, so "no report" must not be read as "untested".
-- `skylark deadcode` always emits a `warning` noting reflection/FFI false positives before `meta`.
-- `skylark pkg-graph` edges have `kind`: `"workspace"` (same-repo), `"external"` (registry), or `"dev"` (dev-only). Default omits external deps; use `--external` to include them.
+- `skylark deadcode` always emits a `warning` noting reflection/FFI false positives before `meta`. Functions referenced as values (`Value: newFailer`) count as used; `pub`, `export` and Go-exported names are skipped unless `--include-exported`.
+- `skylark pkg-graph` edges have `kind`: `"workspace"` (same-repo), `"external"` (registry), or `"dev"` (dev-only). Default omits external deps; use `--external` to include them. Nodes are manifest directories (`.` for the root); a single crate or module has no internal edges.
+- `skylark clones` ignores fingerprints shared by more than 64 functions (idioms such as error returns), so large families of identical boilerplate are not reported pairwise.
+- `skylark outline` lists Go `var`/`const`/`type` only at package level.
+- `skylark skill` prints this document for the installed binary version.
 - `--type` takes an rg type name (`go`, `rust`, `ts` — `ts` includes `.tsx`) or a bare extension (`tsx`, `rs`); an rg error surfaces as a `warning`.
 - File discovery honours `.gitignore` (even outside git repos) and skips build output dirs (`dist/`, `build/`, `out/`, `target/`, `node_modules/`, …) by default; pass `--no-ignore` (secrets, churn, imports, coupling, hotspots) to include ignored files. Coverage-report discovery bypasses ignore rules on purpose (reports are gitignored artefacts).
 

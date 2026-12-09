@@ -2,8 +2,10 @@ mod classify;
 mod collect;
 mod output;
 
-use callgraph::build_graph;
+use callgraph::{build_graph, find_value_refs, FuncInfo};
 use skylark_core::{emit, rg, ts};
+use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -64,11 +66,37 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     )
     .map_err(|e| anyhow::anyhow!(e))?;
 
+    let contents: HashMap<String, String> = files
+        .iter()
+        .filter_map(|f| {
+            let content = fs::read_to_string(f).ok()?;
+            Some((f.to_string_lossy().into_owned(), content))
+        })
+        .collect();
+
     let dead: Vec<&ts::TsSymbol> = all_syms
         .iter()
         .filter(|s| {
             classify::is_dead_candidate(s, args.include_exported, &graph.fan_in, &entry_regexes)
+                && (args.include_exported || !classify::declared_public(s, &contents))
+                && !classify::has_test_attribute(s, &contents)
         })
+        .collect();
+
+    let defs: Vec<FuncInfo> = dead
+        .iter()
+        .map(|s| FuncInfo {
+            file: s.path.clone(),
+            name: s.name.clone(),
+            start_line: s.start_line,
+            end_line: s.end_line,
+        })
+        .collect();
+    let names: HashSet<String> = dead.iter().map(|s| s.name.clone()).collect();
+    let value_refs = find_value_refs(&defs, &contents, &names);
+    let dead: Vec<&ts::TsSymbol> = dead
+        .into_iter()
+        .filter(|s| !value_refs.contains(&s.name))
         .collect();
 
     let dead_sorted = classify::sort_dead_candidates(dead);
@@ -81,7 +109,7 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     }
 
     output::emit_dead_summary(all_syms.len(), dead_sorted.len(), truncated);
-    emit::warn("results are candidates only — skylark traces plain calls, imported calls, and receiver calls like this.X(), but functions invoked via reflection, dynamic dispatch, FFI, framework registration, or through an interface/abstract signature skylark cannot resolve will still appear dead");
+    emit::warn("results are candidates only — skylark traces plain calls, imported calls, receiver calls like this.X(), and functions passed as values, but functions invoked via reflection, dynamic dispatch, FFI, framework registration, or through an interface/abstract signature skylark cannot resolve will still appear dead");
     emit::meta(count, truncated, start);
     Ok(())
 }

@@ -14,40 +14,71 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Cmd {
     // Navigation
+    /// Find files by name, or by content with --content
     Search(search::Args),
+    /// Regex search with line context
     Grep(grep::Args),
+    /// Read a file or line range
     Show(show::Args),
+    /// Read lines around a location
     Context(context::Args),
+    /// Map symbols in a file or directory (tree-sitter)
     Outline(outline::Args),
+    /// Files modified in the working tree
     Changed(changed::Args),
+    /// Git log for a path
     History(history::Args),
+    /// Symbols touched by the current diff
     ChangedSymbols(changed_symbols::Args),
+    /// Definitions and references of a symbol
     BlastRadius(blast_radius::Args),
     // Structural analysis
+    /// Cyclomatic and cognitive complexity per function
     Complexity(complexity::Args),
+    /// Shannon entropy and compression ratio per file
     Entropy(entropy::Args),
+    /// Package coupling metrics (Ca, Ce, I, A, D')
     Coupling(coupling::Args),
+    /// Files ranked by churn × complexity
     Hotspots(hotspots::Args),
+    /// Function call graph with fan-in and fan-out
     Callgraph(callgraph::Args),
+    /// Type-2 and partial block clone pairs
     Clones(clones::Args),
+    /// Import statements (Go at package level)
     Imports(imports::Args),
     // Behavioural & historical
+    /// Files that co-change across git history
     Resonance(resonance::Args),
+    /// Code half-life per file from blame ages
     HalfLife(half_life::Args),
+    /// Ownership concentration (Gini) per file
     Ownership(ownership::Args),
     // Graph-theoretic
+    /// PageRank over the import or package graph
     Rank(rank::Args),
+    /// Trophic levels and layering incoherence
     Trophic(trophic::Args),
+    /// Package dependency graph from manifests
     PkgGraph(pkg_graph::Args),
+    /// Per-function churn, authors and half-life
     Churn(churn::Args),
+    /// Symbol-level diff against a base ref
     Diff(diff::Args),
+    /// Functions with no internal callers (candidates)
     Deadcode(deadcode::Args),
+    /// Coverage from instrumented reports (lcov, Go cover profile)
     Coverage(coverage::Args),
     // Security & quality
+    /// Static rule checks
     Lint(lint::Args),
+    /// Hardcoded credentials and API keys
     Secrets(secrets::Args),
     // Misc
+    /// Check git, rg, and tree-sitter setup
     Doctor(doctor::Args),
+    /// Print the agent skill (SKILL.md) matching this binary
+    Skill,
 }
 
 impl Cli {
@@ -82,6 +113,10 @@ impl Cli {
             Cmd::Lint(a) => lint::run(a),
             Cmd::Secrets(a) => secrets::run(a),
             Cmd::Doctor(a) => doctor::run(a),
+            Cmd::Skill => {
+                print!("{}", include_str!("../../../skills/skylark/SKILL.md"));
+                Ok(())
+            }
         }
     }
 }
