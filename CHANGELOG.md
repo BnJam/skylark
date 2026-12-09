@@ -2,7 +2,7 @@
 
 All notable changes to skylark are documented here. Format follows [Keep a Changelog](https://keepachangelog.com).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-09
 
 ### Added
 - `skylark skill` prints the embedded agent skill for the installed version.
