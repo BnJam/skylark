@@ -23,10 +23,8 @@ pub struct Args {
 fn normalize_report_path(raw: &str, target: &Path) -> String {
     let cleaned = raw.trim().replace('\\', "/");
     let p = PathBuf::from(&cleaned);
-    if p.is_absolute() {
-        if let Ok(rel) = p.strip_prefix(target) {
-            return rel.to_string_lossy().replace('\\', "/");
-        }
+    if let Ok(rel) = p.strip_prefix(target) {
+        return rel.to_string_lossy().replace('\\', "/");
     }
     cleaned
 }
