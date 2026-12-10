@@ -2,7 +2,7 @@
 
 All notable changes to skylark are documented here. Format follows [Keep a Changelog](https://keepachangelog.com).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-10
 
 ### Added
 - `shadow`: Go closure parameters (and, with `--locals`, locals) shadowing outer bindings.
