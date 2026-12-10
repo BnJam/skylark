@@ -2,6 +2,15 @@
 
 All notable changes to skylark are documented here. Format follows [Keep a Changelog](https://keepachangelog.com).
 
+## [Unreleased]
+
+### Changed
+- `lint` takes several paths.
+- Go and Rust structs have kind `struct` (was `class`).
+
+### Fixed
+- `changed-symbols` reports symbols whose body changed, not only those whose first line did; pure deletions count.
+
 ## [0.1.1] - 2026-12-09
 
 ### Added

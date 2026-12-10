@@ -81,7 +81,7 @@ pub(crate) fn language_and_query(path: &Path) -> Option<(Language, &'static str)
 pub(crate) fn kind_priority(k: &str) -> u8 {
     match k {
         "getter" | "setter" | "macro" => 3,
-        "function" | "class" | "interface" | "enum" => 2,
+        "function" | "class" | "struct" | "interface" | "enum" => 2,
         "type" | "module" | "const" | "var" => 1,
         _ => 0,
     }
@@ -443,8 +443,28 @@ mod tests {
     fn test_kind_priority_function_class_interface_enum() {
         assert_eq!(kind_priority("function"), 2);
         assert_eq!(kind_priority("class"), 2);
+        assert_eq!(kind_priority("struct"), 2);
         assert_eq!(kind_priority("interface"), 2);
         assert_eq!(kind_priority("enum"), 2);
+    }
+
+    #[test]
+    fn test_go_type_kinds() {
+        let src = "package p\ntype S struct{}\ntype I interface{}\ntype A int\n";
+        let syms = run_query(
+            src,
+            "p.go",
+            tree_sitter_go::language(),
+            include_str!("../../../lib/queries/go.scm"),
+        );
+        let kinds: Vec<(&str, &str)> = syms
+            .iter()
+            .map(|s| (s.name.as_str(), s.kind.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![("S", "struct"), ("I", "interface"), ("A", "type")]
+        );
     }
 
     #[test]

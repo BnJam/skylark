@@ -47,6 +47,7 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Changed new-side lines per file as `(start, end)`; a pure deletion after line N is `(N + 1, N)`.
 fn parse_diff_hunks(diff: &str) -> HashMap<String, Vec<(u64, u64)>> {
     let mut hunks: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
     let mut current_file = String::new();
@@ -56,12 +57,12 @@ fn parse_diff_hunks(diff: &str) -> HashMap<String, Vec<(u64, u64)>> {
             current_file = rest.to_owned();
         } else if line.starts_with("@@") && !current_file.is_empty() {
             if let Some((start_l, count)) = parse_hunk(line) {
-                if count > 0 {
-                    hunks
-                        .entry(current_file.clone())
-                        .or_default()
-                        .push((start_l, start_l + count - 1));
-                }
+                let range = if count > 0 {
+                    (start_l, start_l + count - 1)
+                } else {
+                    (start_l + 1, start_l)
+                };
+                hunks.entry(current_file.clone()).or_default().push(range);
             }
         }
     }
@@ -80,12 +81,10 @@ fn emit_file_symbols(
         return;
     }
 
-    let in_range = |line: u64| ranges.iter().any(|(s, e)| line >= *s && line <= *e);
-
     if let Ok(syms) = ts::symbols(path) {
         if !syms.is_empty() {
             for sym in &syms {
-                if !in_range(sym.start_line as u64) {
+                if !touches(ranges, sym.start_line as u64, sym.end_line as u64) {
                     continue;
                 }
                 let key = format!("{}:{}:{}", file, sym.name, sym.start_line);
@@ -115,7 +114,7 @@ fn emit_file_symbols(
         Err(_) => return,
     };
     for m in &matches {
-        if !in_range(m.line) {
+        if !touches(ranges, m.line, m.line) {
             continue;
         }
         let name = extract_name(&m.text);
@@ -138,6 +137,11 @@ fn emit_file_symbols(
     }
 }
 
+/// True if any changed range overlaps `[start, end]`; a deletion `(N + 1, N)` needs both N and N + 1 inside.
+fn touches(ranges: &[(u64, u64)], start: u64, end: u64) -> bool {
+    ranges.iter().any(|&(s, e)| s <= end && e >= start)
+}
+
 fn parse_hunk(line: &str) -> Option<(u64, u64)> {
     let after = line.split('+').nth(1)?;
     let spec = after.split_whitespace().next()?;
@@ -145,5 +149,41 @@ fn parse_hunk(line: &str) -> Option<(u64, u64)> {
         Some((s.parse().ok()?, c.parse().ok()?))
     } else {
         Some((spec.parse().ok()?, 1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DIFF: &str = "\
+diff --git a/a.go b/a.go
+--- a/a.go
++++ b/a.go
+@@ -5 +5 @@ func f() {
+-\told
++\tnew
+@@ -20,2 +19,0 @@ func g() {
+";
+
+    #[test]
+    fn test_parse_diff_hunks_modify_and_delete() {
+        let h = parse_diff_hunks(DIFF);
+        assert_eq!(h["a.go"], vec![(5, 5), (20, 19)]);
+    }
+
+    #[test]
+    fn test_touches_body_edit() {
+        assert!(touches(&[(5, 5)], 3, 10));
+        assert!(!touches(&[(5, 5)], 6, 10));
+        assert!(!touches(&[(11, 12)], 3, 10));
+    }
+
+    #[test]
+    fn test_touches_deletion_inside_only() {
+        // deletion between lines 19 and 20
+        assert!(touches(&[(20, 19)], 15, 25));
+        assert!(!touches(&[(20, 19)], 10, 19));
+        assert!(!touches(&[(20, 19)], 20, 30));
     }
 }

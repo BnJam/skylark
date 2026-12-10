@@ -81,7 +81,7 @@ skylark lint              # static rule checks across all languages
 | Task | Command |
 | :--- | :--- |
 | Scan for hardcoded credentials / API keys | `skylark secrets [path] [--no-ignore] [--limit N]` |
-| Static rule-based pattern checker | `skylark lint [path] [--type EXT] [--severity LEVEL] [--rule ID] [--limit N]` |
+| Static rule-based pattern checker | `skylark lint [path...] [--type EXT] [--severity LEVEL] [--rule ID] [--limit N]` |
 
 ## Output format
 
