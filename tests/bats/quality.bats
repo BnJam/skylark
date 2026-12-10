@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests for: lint, secrets, clones, deadcode
+# Tests for: lint, secrets, clones, deadcode, shadow
 
 load helpers
 
@@ -104,3 +104,17 @@ setup_file() {
     echo "$output" | grep coverage.summary | jq -e '.data.reports_found == 1 and .data.formats == ["lcov"]' >/dev/null
 }
 
+
+# ---------------------------------------------------------------------------
+# shadow
+# ---------------------------------------------------------------------------
+@test "shadow: reports closure param shadowing, exempts testing t" {
+    dir="$BATS_TEST_TMPDIR/shadow"
+    mkdir -p "$dir"
+    printf 'package x\nfunc F(ctx C) { g(func(ctx C) {}) }\nfunc TestF(t *testing.T) { t.Run("a", func(t *testing.T) {}) }\n' > "$dir/x.go"
+    run "$SKYLARK" shadow "$dir"
+    [ "$status" -eq 0 ]
+    valid_ndjson_with_meta "$output"
+    has_type "$output" "shadow.binding"
+    [ "$(echo "$output" | jq -r 'select(.type == "meta") | .data.count')" -eq 1 ]
+}

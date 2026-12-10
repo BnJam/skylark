@@ -65,6 +65,7 @@ skylark lint              # static rule checks across all languages
 | Gini ownership concentration per file (bus-factor risk) | `skylark ownership [path] [--since DATE] [--min-commits N] [--limit N]` |
 | Per-function churn: commit count, authors, half-life via blame | `skylark churn [path] [--type EXT] [--sort] [--min-commits N] [--since DATE] [--no-ignore] [--limit N]` |
 | Semantic diff at symbol level (added/removed/modified with complexity) | `skylark diff [base_ref] [--type EXT] [--min-complexity-delta N]` |
+| Go closure params shadowing outer params/receiver/results/locals | `skylark shadow [path] [--locals] [--include-testing] [--allow NAME] [--exclude GLOB] [--skip-generated] [--limit N]` |
 | Dead code: functions with no internal callers (candidates only) | `skylark deadcode [path] [--type EXT] [--include-exported] [--limit N]` |
 | Test coverage **from instrumented reports** (lcov c8/nyc/llvm-cov/tarpaulin/pytest, Go cover profile) — never estimated | `skylark coverage [path] [--report FILE] [--limit N]` |
 
@@ -121,6 +122,7 @@ Always check `meta.truncated`. If `true`, narrow the query or raise `--limit`.
 | `ownership` | `ownership.file` |
 | `churn` | `churn.fn` |
 | `diff` | `diff.added`, `diff.removed`, `diff.modified` |
+| `shadow` | `shadow.binding` |
 | `deadcode` | `deadcode.fn` |
 | `coverage` | `coverage.file`, `coverage.fn`, `coverage.summary` |
 | `secrets` | `secrets.match` |
@@ -141,6 +143,7 @@ Always check `meta.truncated`. If `true`, narrow the query or raise `--limit`.
 - Set `SKYLARK_DEBUG=1` to emit `debug.command` traces before/after each rg/git subprocess call.
 - `skylark rank --pkg-graph` and `skylark trophic --pkg-graph` use Cargo/go.mod/package.json manifests instead of `use` statements — gives meaningful architecture signal for Rust workspaces.
 - `skylark coverage` *ingests* your language's coverage report (lcov from c8/nyc/llvm-cov/tarpaulin/pytest, Go cover profile) — it never runs tests or estimates a percentage. Without a report it emits a `warning` naming the native command to use; `--report FILE` parses one explicitly. `coverage.summary` is line-based ground truth, so "no report" must not be read as "untested".
+- `skylark shadow` is Go-only and covers function-scoped bindings, not package-level names. `inner_kind` is `closure_param`, `closure_result` or (with `--locals`) `local`; `outer_kind` is `param`, `receiver`, `result`, `closure_param`, `closure_result` or `local`. Testing params (`*testing.T`/`B`/`F`, `testing.TB`) shadowing a same-typed outer binding are skipped unless `--include-testing`.
 - `skylark deadcode` always emits a `warning` noting reflection/FFI false positives before `meta`. Functions referenced as values (`Value: newFailer`) count as used; `pub`, `export` and Go-exported names are skipped unless `--include-exported`.
 - `skylark pkg-graph` edges have `kind`: `"workspace"` (same-repo), `"external"` (registry), or `"dev"` (dev-only). Default omits external deps; use `--external` to include them. Nodes are manifest directories (`.` for the root); a single crate or module has no internal edges.
 - `skylark clones` ignores fingerprints shared by more than 64 functions (idioms such as error returns), so large families of identical boilerplate are not reported pairwise.

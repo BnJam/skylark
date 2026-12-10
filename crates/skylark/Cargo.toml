@@ -41,3 +41,4 @@ churn     = { path = "../churn" }
 diff      = { path = "../diff" }
 deadcode  = { path = "../deadcode" }
 coverage  = { path = "../coverage" }
+shadow    = { path = "../shadow" }

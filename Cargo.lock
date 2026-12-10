@@ -679,6 +679,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "shadow"
+version = "0.1.2"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde_json",
+ "skylark-core",
+ "tree-sitter",
+ "tree-sitter-go",
+]
+
+[[package]]
 name = "show"
 version = "0.1.2"
 dependencies = [
@@ -728,6 +740,7 @@ dependencies = [
  "resonance",
  "search",
  "secrets",
+ "shadow",
  "show",
  "skylark-core",
  "trophic",

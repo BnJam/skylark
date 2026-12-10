@@ -31,6 +31,7 @@ members = [
     "crates/diff",
     "crates/deadcode",
     "crates/coverage",
+    "crates/shadow",
 ]
 
 [workspace.package]

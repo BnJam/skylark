@@ -69,6 +69,8 @@ pub enum Cmd {
     Deadcode(deadcode::Args),
     /// Coverage from instrumented reports (lcov, Go cover profile)
     Coverage(coverage::Args),
+    /// Go closure parameters (and optionally locals) shadowing outer bindings
+    Shadow(shadow::Args),
     // Security & quality
     /// Static rule checks
     Lint(lint::Args),
@@ -110,6 +112,7 @@ impl Cli {
             Cmd::Diff(a) => diff::run(a),
             Cmd::Deadcode(a) => deadcode::run(a),
             Cmd::Coverage(a) => coverage::run(a),
+            Cmd::Shadow(a) => shadow::run(a),
             Cmd::Lint(a) => lint::run(a),
             Cmd::Secrets(a) => secrets::run(a),
             Cmd::Doctor(a) => doctor::run(a),
