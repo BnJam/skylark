@@ -1,7 +1,7 @@
 {
 "name": "skylark",
 "description": "Codebase intelligence CLI for agents: turns source and git history into structured NDJSON signals.",
-"version": "0.1.1",
+"version": "0.1.2",
 "author": {
     "name": "bnjam"
   }

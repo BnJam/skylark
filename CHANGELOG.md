@@ -2,7 +2,7 @@
 
 All notable changes to skylark are documented here. Format follows [Keep a Changelog](https://keepachangelog.com).
 
-## [Unreleased]
+## [0.1.2] - 2026-12-10
 
 ### Changed
 - `lint` takes several paths.
